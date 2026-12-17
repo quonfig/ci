@@ -433,16 +433,18 @@ jobs:
           # Shared Quonfig rules, added to every repo's scan config. Keep in
           # step with the README ("Shared Quonfig rules").
           cat > "$cfg_dir/shared-rules.toml" <<'SHARED_RULES'
-          # Shared Quonfig rule (quonfig/ci ssdlc.yml): a qf1 private keyset
-          # entry, qf1-priv- + 43 unpadded base64url characters
-          # (project/plans/secrets-qf1-spec.md section 6.1). The gitleaks
-          # defaults do not flag a bare entry. A longer body is flagged too
-          # (its first 43 characters match); qf1-pub- is not.
+          # Shared Quonfig rule (quonfig/ci ssdlc.yml): a qf1 or qf2 private
+          # keyset entry, qf1-priv- or qf2-priv- + 43 unpadded base64url
+          # characters (project/plans/secrets-qf1-spec.md section 6.1,
+          # secrets-qf2-spec.md section 6.1). The gitleaks defaults do not
+          # flag a bare entry. A longer body is flagged too (its first 43
+          # characters match); qf1-pub- and qf2-pub- are not. The id keeps
+          # its qf1 name: repos that declare the rule themselves do so by id.
           [[rules]]
           id = "quonfig-qf1-private-key-entry"
-          description = "Quonfig qf1 private keyset entry (qf1-priv- + 43 base64url characters)"
-          regex = '''qf1-priv-[A-Za-z0-9_-]{43}'''
-          keywords = ["qf1-priv-"]
+          description = "Quonfig qf1 or qf2 private keyset entry (qf1-priv- or qf2-priv- + 43 base64url characters)"
+          regex = '''qf[12]-priv-[A-Za-z0-9_-]{43}'''
+          keywords = ["qf1-priv-", "qf2-priv-"]
           SHARED_RULES
           qf1_id=quonfig-qf1-private-key-entry
           appended=true
@@ -544,22 +546,28 @@ jobs:
           fi
           if [ "$appended" = true ]; then
             # Self-check: the final config must make gitleaks itself fire the
-            # shared rule on a private-key-shaped string generated here (never
-            # in the checkout), since tomllib and gitleaks' TOML parser can
-            # disagree. Run outside the checkout with an empty ignore file.
+            # shared rule on a private-key-shaped string of each format
+            # generated here (never in the checkout), since tomllib and
+            # gitleaks' TOML parser can disagree. One file per format, so an
+            # allowlist hiding only one of them fails. Run outside the
+            # checkout with an empty ignore file.
             probe="$RUNNER_TEMP/gitleaks-selfcheck"
             mkdir -p "$probe/src"
             : > "$probe/ignore"
-            entry_body=$(head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n' | cut -c1-43)
-            printf 'qf1-%s%s\n' 'priv-' "$entry_body" > "$probe/src/ssdlc-selfcheck-probe.txt"
+            for v in 1 2; do
+              entry_body=$(head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n' | cut -c1-43)
+              printf 'qf%s-%s%s\n' "$v" 'priv-' "$entry_body" > "$probe/src/ssdlc-selfcheck-probe-qf$v.txt"
+            done
             if ! (cd "$probe" && gitleaks dir src --config "$cfg" --gitleaks-ignore-path "$probe/ignore" \
                   --no-banner --redact --log-level error --report-format json \
                   --report-path "$probe/report.json" --exit-code 0) \
-               || ! jq -e --arg id "$qf1_id" 'any(.[]; .RuleID == $id)' "$probe/report.json" > /dev/null; then
-              echo "::error title=SSDLC secrets::self-check failed: with the assembled config gitleaks does not report $qf1_id on a generated private-key-shaped entry (config error, or an allowlist in the repo's .gitleaks.toml hides it). Fix the repo's .gitleaks.toml on the base branch."
+               || ! jq -e --arg id "$qf1_id" \
+                    '[.[] | select(.RuleID == $id) | .File | capture("probe-(?<v>qf[12])\\.txt$").v] | unique == ["qf1","qf2"]' \
+                    "$probe/report.json" > /dev/null; then
+              echo "::error title=SSDLC secrets::self-check failed: with the assembled config gitleaks does not report $qf1_id on both a generated qf1 and a generated qf2 private-key-shaped entry (config error, or an allowlist in the repo's .gitleaks.toml hides one). Fix the repo's .gitleaks.toml on the base branch."
               exit 1
             fi
-            echo "Self-check passed: gitleaks reports $qf1_id with the assembled config"
+            echo "Self-check passed: gitleaks reports $qf1_id on qf1 and qf2 entries with the assembled config"
           fi
           if git cat-file -e "$BASE_SHA:.gitleaksignore" 2>/dev/null; then
             git show "$BASE_SHA:.gitleaksignore" > "$cfg_dir/.gitleaksignore"

@@ -35,6 +35,8 @@ SCAN_STEP = "Scan PR commits (base..head)"
 RULE = "quonfig-qf1-private-key-entry"
 PRIV = "qf1-" + "priv-"  # split so this file holds no rule match
 PUB = "qf1-" + "pub-"
+PRIV2 = "qf2-" + "priv-"  # qf2 private entry: the 32-byte X-Wing seed, same 43-character body
+PUB2 = "qf2-" + "pub-"  # qf2 public entry: 1216 bytes, 1622 characters
 
 
 def step_script(name: str) -> str:
@@ -59,12 +61,16 @@ def step_script(name: str) -> str:
 
 def body(n: int = 43) -> str:
     """n random base64url characters."""
-    raw = base64.urlsafe_b64encode(secrets.token_bytes(48)).decode().rstrip("=")
+    raw = base64.urlsafe_b64encode(secrets.token_bytes(max(48, n))).decode().rstrip("=")
     return raw[:n]
 
 
 def priv(n: int = 43) -> str:
     return PRIV + body(n)
+
+
+def priv2(n: int = 43) -> str:
+    return PRIV2 + body(n)
 
 
 def github_pat() -> str:
@@ -194,6 +200,37 @@ class SharedRulesTest(unittest.TestCase):
         # side of caution (a stray extra character must not hide a real key).
         f = self.scan({"short.txt": priv(42) + "\n", "long.txt": priv(44) + "\n"})
         self.assertEqual(self.hits(f), [("long.txt", 1)])
+
+    def test_qf2_bare_entry_flagged(self) -> None:
+        self.assertEqual(self.hits(self.scan({"a.txt": priv2() + "\n"})), [("a.txt", 1)])
+
+    def test_qf2_public_entry_not_flagged(self) -> None:
+        # Both kinds in one file, so the qf2-priv- keyword lets the regex see
+        # the public entries: exactly one finding, on the private one.
+        f = self.scan({"keys.txt": f"{PUB2}{body(1622)}\n{priv2()}\n{PUB2}{body(1622)}\n"})
+        self.assertEqual(self.hits(f), [("keys.txt", 2)])
+        self.assertEqual(self.hits(self.scan({"pub.txt": f"{PUB2}{body(1622)}\n"})), [])
+
+    def test_qf2_body_length(self) -> None:
+        f = self.scan({"short.txt": priv2(42) + "\n", "long.txt": priv2(44) + "\n"})
+        self.assertEqual(self.hits(f), [("long.txt", 1)])
+
+    def test_mixed_qf1_qf2_env_value_flags_each_entry(self) -> None:
+        # The keyset env var during a qf1 -> qf2 rotation, in either order.
+        f = self.scan({".env": f"QUONFIG_KEYSET={priv()},{priv2()}\nOTHER={priv2()},{priv()}\n"})
+        self.assertEqual(len(self.hits(f)), 4)
+
+    def test_other_versions_not_flagged(self) -> None:
+        # qf3 would come with its own spec and rule; qf12 is not qf1 or qf2.
+        f = self.scan({"a.txt": "qf3-" + "priv-" + body() + "\n" + "qf12-" + "priv-" + body() + "\n"})
+        self.assertEqual(self.hits(f), [])
+
+    def test_qf2_only_allowlist_fails_the_self_check(self) -> None:
+        # A base config whose allowlist hides only qf2 entries would let a
+        # leaked qf2 key through: the self-check plants a qf2 entry too.
+        base = {".gitleaks.toml": "[extend]\nuseDefault = true\n\n[[allowlists]]\nregexes = ['qf2-priv-']\n"}
+        r = self.job({"a.txt": priv() + "\n"}, base)
+        self.assert_resolve_fails(r, "self-check failed")
 
     def test_gitleaks_allow_comment_suppresses(self) -> None:
         f = self.scan({"a.py": f"KEY = \"{priv()}\"  # gitleaks:allow\n"})
