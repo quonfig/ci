@@ -269,8 +269,9 @@ $0.02 to $0.10 budget.
     file. Workaround: do not use `[extend] path` in a repo config (keep
     `useDefault = true` and put the rules in the file itself).
   - A **global** path allowlist that happens to match the self-check
-    probe's path, `src/ssdlc-selfcheck-probe.txt` (for example `^src/` or
-    `\.txt$`), fails the self-check. Workaround: scope the allowlist with
+    probe paths, `src/ssdlc-selfcheck-probe-qf1.txt` and
+    `src/ssdlc-selfcheck-probe-qf2.txt` (for example `^src/` or `\.txt$`),
+    fails the self-check. Workaround: scope the allowlist with
     `targetRules`, or make the path pattern specific to the files it is
     meant for.
   - A `nan` float anywhere in the config fails the post-append check (NaN is
