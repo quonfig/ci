@@ -269,8 +269,9 @@ $0.02 to $0.10 budget.
     file. Workaround: do not use `[extend] path` in a repo config (keep
     `useDefault = true` and put the rules in the file itself).
   - A **global** path allowlist that happens to match the self-check
-    probe's path, `src/ssdlc-selfcheck-probe.txt` (for example `^src/` or
-    `\.txt$`), fails the self-check. Workaround: scope the allowlist with
+    probe paths, `src/ssdlc-selfcheck-probe-qf1.txt` and
+    `src/ssdlc-selfcheck-probe-qf2.txt` (for example `^src/` or `\.txt$`),
+    fails the self-check. Workaround: scope the allowlist with
     `targetRules`, or make the path pattern specific to the files it is
     meant for.
   - A `nan` float anywhere in the config fails the post-append check (NaN is
@@ -287,18 +288,24 @@ $0.02 to $0.10 budget.
   ruleset (the documented break-glass) to merge the config fix. Better:
   have the repo owner write the config in the supported shape from the start.
 
-  Today there is one shared rule, for a committed qf1 private keyset entry:
+  Today there is one shared rule, for a committed qf1 or qf2 private keyset
+  entry (both are a 32-byte key in 43 base64url characters; qf2 spec section
+  6.1 requires the rule to cover both prefixes):
 
   ```toml
   [[rules]]
   id = "quonfig-qf1-private-key-entry"
-  description = "Quonfig qf1 private keyset entry (qf1-priv- + 43 base64url characters)"
-  regex = '''qf1-priv-[A-Za-z0-9_-]{43}'''
-  keywords = ["qf1-priv-"]
+  description = "Quonfig qf1 or qf2 private keyset entry (qf1-priv- or qf2-priv- + 43 base64url characters)"
+  regex = '''qf[12]-priv-[A-Za-z0-9_-]{43}'''
+  keywords = ["qf1-priv-", "qf2-priv-"]
   ```
 
-  A `qf1-pub-` entry is not flagged; a body longer than 43 characters is (its
-  first 43 match). Tests: `python3 -m unittest discover -s scripts/gitleaks`
+  The id keeps its qf1 name because a repo that declares the rule itself does
+  so by id; such a repo must cover `qf2-priv-` in its own config
+  (integration-test-data has a separate qf2 rule). A `qf1-pub-` or `qf2-pub-`
+  entry is not flagged; a body longer than 43 characters is (its first 43
+  match). The self-check plants one qf1 and one qf2 entry and fails unless
+  gitleaks reports both. Tests: `python3 -m unittest discover -s scripts/gitleaks`
   (needs the pinned gitleaks, jq and python3 3.11+ on PATH; they run the
   job's real Resolve and Scan step scripts from `ssdlc.yml`), run on this
   repo's PRs by
